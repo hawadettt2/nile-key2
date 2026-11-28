@@ -15,7 +15,7 @@ import logging
 from datetime import datetime
 from typing import Optional, List, Dict, Any
 
-from app.core.database import get_db_connection
+from app.core.database import get_db_connection, insert_returning_id
 from app.core.config import settings
 from app.core.credentials.credential_store import CredentialStore
 from app.core.credentials.username_password_credential import UsernamePasswordCredential
@@ -392,8 +392,8 @@ def _insert_shipment(data: CreateShipmentRequest, user: dict, raw: dict) -> int:
     if not raw:
         tracking = f"NK{datetime.utcnow().strftime('%Y%m%d%H%M%S')}{random.randint(1000, 9999)}"
     with get_db_connection() as conn:
-        cursor = conn.cursor()
-        cursor.execute(
+        shipment_id = insert_returning_id(
+            conn,
             """INSERT INTO shipments (tracking_number, reference, supplier_id, customer_id, origin, destination,
                carrier, service_type, status, weight, weight_unit, dimensions, value, currency, items_count,
                description, eta, created_at, created_by, service_provider, provider_shipment_id,
@@ -433,7 +433,7 @@ def _insert_shipment(data: CreateShipmentRequest, user: dict, raw: dict) -> int:
             ),
         )
         conn.commit()
-        return cursor.lastrowid
+        return shipment_id
 
 
 def _insert_shipping_label(shipment_id: int, provider: str, provider_shipment_id: Optional[str], label_url: Optional[str]):
@@ -643,8 +643,8 @@ def cancel_shipment(shipment_id: int, user: dict) -> Dict[str, Any]:
 def create_provider(data: ShippingProviderCreate, user: dict) -> ShippingProviderResponse:
     now = datetime.utcnow().isoformat()
     with get_db_connection() as conn:
-        cursor = conn.cursor()
-        cursor.execute(
+        provider_id = insert_returning_id(
+            conn,
             """INSERT INTO shipping_providers (name, provider_type, environment, enabled, is_default, config, status, created_at, created_by)
                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (
@@ -660,7 +660,6 @@ def create_provider(data: ShippingProviderCreate, user: dict) -> ShippingProvide
             ),
         )
         conn.commit()
-        provider_id = cursor.lastrowid
     log_audit(
         current_user=user,
         data=AuditLogCreate(action="create", entity_type="shipping_provider", entity_id=provider_id, details=data.name),
@@ -744,14 +743,13 @@ def delete_provider(provider_id: int) -> None:
 def create_parcel_template(data: ParcelTemplateCreate, user: dict) -> ParcelTemplateResponse:
     now = datetime.utcnow().isoformat()
     with get_db_connection() as conn:
-        cursor = conn.cursor()
-        cursor.execute(
+        template_id = insert_returning_id(
+            conn,
             """INSERT INTO shipping_parcel_templates (name, length, width, height, weight, description, is_active, created_at, updated_at)
                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (data.name, data.length, data.width, data.height, data.weight, data.description, 1 if data.is_active else 0, now, now),
         )
         conn.commit()
-        template_id = cursor.lastrowid
     template_name = getattr(data, "name", None)
     if not isinstance(template_name, str):
         template_name = None
@@ -1145,7 +1143,8 @@ def record_delivery_confirmation(
             if cursor.fetchone():
                 raise ValueError("Duplicate delivery confirmation")
 
-            cursor.execute(
+            log_id = insert_returning_id(
+                conn,
                 """INSERT INTO shipping_logs
                    (shipment_id, provider, action, event_type, delivery_confirmed_by, proof_of_delivery_reference,
                     export_workflow_id, event_data, created_at)
@@ -1162,7 +1161,6 @@ def record_delivery_confirmation(
                     now,
                 ),
             )
-            log_id = cursor.lastrowid
 
             cursor.execute(
                 "UPDATE export_workflows SET delivery_confirmed_at = ? WHERE id = ?",

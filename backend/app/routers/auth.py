@@ -7,7 +7,7 @@ from slowapi import Limiter
 from slowapi.util import get_remote_address
 
 from app.core.config import settings
-from app.core.database import get_db, execute_update
+from app.core.database import get_db, execute_update, insert_returning_id
 from app.core.security import verify_password, get_password_hash, create_access_token, create_refresh_token, decode_token, is_protected_owner
 from app.schemas.user import UserCreate, UserLogin, UserUpdate, User, Token, RegisterResponse
 from app.schemas.common import MessageResponse
@@ -100,14 +100,14 @@ def register(user_data: UserCreate, request: Request):
         raise HTTPException(status_code=400, detail="Email or username already exists")
     hashed = get_password_hash(user_data.password)
     now = datetime.utcnow().isoformat()
-    cursor.execute(
+    user_id = insert_returning_id(
+        conn,
         """INSERT INTO users (email, username, full_name, password_hash, phone, company, is_active, approval_status, created_at)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
         (user_data.email, user_data.username, user_data.full_name, hashed,
          user_data.phone, user_data.company, 0, 'pending', now)
     )
     conn.commit()
-    user_id = cursor.lastrowid
     conn.close()
     return {"message": "Registration pending approval", "user_id": user_id}
 

@@ -8,7 +8,7 @@ import logging
 from datetime import datetime
 from typing import Optional
 
-from app.core.database import get_db_connection
+from app.core.database import get_db_connection, insert_returning_id
 from app.core.credentials.credential_store import CredentialStore
 from app.core.credentials.client_id_secret_credential import ClientIdSecretCredential
 from app.services.audit import log_audit
@@ -146,9 +146,9 @@ def get_connector(connector_id: int) -> dict:
 
 def create_connector(data: dict, current_user: dict) -> dict:
     with get_db_connection() as conn:
-        cursor = conn.cursor()
         now = datetime.utcnow().isoformat()
-        cursor.execute(
+        connector_id = insert_returning_id(
+            conn,
             """INSERT INTO eta_connectors 
                (name, client_id, client_secret, environment, submission_mode, batch_size, 
                 delay_in_hours, company_id, is_default, status, created_at, updated_at, created_by)
@@ -172,9 +172,9 @@ def create_connector(data: dict, current_user: dict) -> dict:
         conn.commit()
         log_audit(
             current_user=current_user,
-            data=AuditLogCreate(action="create", entity_type="eta_connector", entity_id=cursor.lastrowid, details=data.get("name")),
+            data=AuditLogCreate(action="create", entity_type="eta_connector", entity_id=connector_id, details=data.get("name")),
         )
-        return {"id": cursor.lastrowid, "message": "Connector created successfully"}
+        return {"id": connector_id, "message": "Connector created successfully"}
 
 
 def update_connector(connector_id: int, data: dict, current_user: dict) -> dict:
@@ -765,35 +765,35 @@ def submit_pending_batch(connector_id: int) -> dict:
 def create_eta_log(from_doctype: str, submission_status: str, submission_id: Optional[str] = None,
                    eta_response: Optional[str] = None, documents: Optional[str] = None) -> dict:
     with get_db_connection() as conn:
-        cursor = conn.cursor()
         now = datetime.utcnow().isoformat()
-        cursor.execute(
+        eta_log_id = insert_returning_id(
+            conn,
             "INSERT INTO eta_logs (from_doctype, submission_status, submission_id, eta_response, documents, created_at) VALUES (?, ?, ?, ?, ?, ?)",
             (from_doctype, submission_status, submission_id, eta_response, documents, now),
         )
         conn.commit()
         log_audit(
             current_user=None,
-            data=AuditLogCreate(action="create", entity_type="eta_log", entity_id=cursor.lastrowid),
+            data=AuditLogCreate(action="create", entity_type="eta_log", entity_id=eta_log_id),
         )
-        return {"id": cursor.lastrowid}
+        return {"id": eta_log_id}
 
 
 def update_eta_log_documents(eta_log_id: int, reference_doctype: str, reference_document: int,
                               uuid: str, long_id: Optional[str] = None, error: Optional[str] = None,
                               eta_status: str = "Submitted") -> dict:
     with get_db_connection() as conn:
-        cursor = conn.cursor()
-        cursor.execute(
+        eta_log_document_id = insert_returning_id(
+            conn,
             "INSERT INTO eta_log_documents (eta_log_id, reference_doctype, reference_document, uuid, long_id, error, eta_status) VALUES (?, ?, ?, ?, ?, ?, ?)",
             (eta_log_id, reference_doctype, reference_document, uuid, long_id, error, eta_status),
         )
         conn.commit()
         log_audit(
             current_user=None,
-            data=AuditLogCreate(action="create", entity_type="eta_log_document", entity_id=cursor.lastrowid),
+            data=AuditLogCreate(action="create", entity_type="eta_log_document", entity_id=eta_log_document_id),
         )
-        return {"id": cursor.lastrowid}
+        return {"id": eta_log_document_id}
 
 
 # ========== Status Polling ==========
