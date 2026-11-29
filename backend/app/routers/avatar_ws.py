@@ -11,7 +11,7 @@ from app.core.database import get_db
 from app.core.security import decode_token
 from app.routers.auth import _is_token_blacklisted
 from app.agent.response.builder import ResponseBuilder
-from app.agent.memory.sqlite_provider import SQLiteMemoryProvider
+from app.agent.memory.sqlite_provider import create_memory_provider
 from app.agent.memory.cross_system import recall_cross_session, recall_cross_system
 from app.agent.decision_engine.engine import ReasoningEngine
 from app.agent.tools.registry import tool_registry
@@ -33,7 +33,16 @@ from app.services.trade_intelligence import get_knowledge_registry
 router = APIRouter()
 
 session_manager = SessionManager(get_db)
-memory_provider = SQLiteMemoryProvider(db_path="nile_key.db")
+_memory_provider = None
+
+
+def get_memory_provider():
+    global _memory_provider
+    if _memory_provider is None:
+        _memory_provider = create_memory_provider()
+    return _memory_provider
+
+
 workflow_orchestrator = WorkflowOrchestrator(db_session_factory=get_db, current_user={})
 
 
@@ -174,7 +183,7 @@ async def execute_text_intent(text: str, session_id: str, user_id: int) -> Dict[
     if session.status != "active":
         raise ValueError(f"Session is {session.status}. Only active sessions can accept missions.")
 
-    await session_manager.enrich_context(session_id, memory_provider, user_id=user_id)
+    await session_manager.enrich_context(session_id, get_memory_provider(), user_id=user_id)
 
     goal_plan_context = await _ensure_goal_plan_context(
         payload={"query": text},
@@ -189,9 +198,9 @@ async def execute_text_intent(text: str, session_id: str, user_id: int) -> Dict[
 
     execution_memories = []
     cross_system_memories = []
-    if memory_provider and user_id:
+    if get_memory_provider() and user_id:
         try:
-            execution_memories = await memory_provider.recall(
+            execution_memories = await get_memory_provider().recall(
                 user_id=user_id,
                 session_id=session_id,
                 query="execution_outcome",
@@ -202,7 +211,7 @@ async def execute_text_intent(text: str, session_id: str, user_id: int) -> Dict[
 
         try:
             cross_system_memories = await recall_cross_system(
-                memory_provider=memory_provider,
+                memory_provider=get_memory_provider(),
                 user_id=user_id,
                 session_id=session_id,
                 system_name="decision_engine",
@@ -359,7 +368,7 @@ async def execute_text_intent(text: str, session_id: str, user_id: int) -> Dict[
             plan_repository=PlanRepository(get_db) if goal_plan_context.get("plan_id") else None,
             session_manager=session_manager,
             audit_recorder=AuditRecorder(get_db),
-            memory_provider=memory_provider,
+            memory_provider=get_memory_provider(),
         )
         await feedback_loop.process(
             outcome=outcome,

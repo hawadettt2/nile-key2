@@ -32,13 +32,12 @@ from app.agent.decision_engine.engine import ReasoningEngine
 from app.agent.knowledge.graph_provider import KnowledgeGraphProvider
 from app.agent.knowledge.company_knowledge_provider import CompanyKnowledgeProvider
 from app.agent.knowledge.regulations_provider import RegulationsKnowledgeProvider
-from app.agent.memory.sqlite_provider import SQLiteMemoryProvider
+from app.agent.memory.sqlite_provider import create_memory_provider
 from app.agent.llm.provider import GeminiProvider, llm_registry
 from app.services.trade_intelligence import set_memory_provider, set_knowledge_registry
 from app.routers import auth, shipping, invoice, suppliers, customers, customs, resources, documents, eta, notifications, audit, workflow, digital_export_manager_router, knowledge_graph, trade_intelligence, dashboard, search, users_router, roles_router, research, export_readiness, architecture_explorer, avatar_ws, potential_customers, contact_router
 
 knowledge_provider_registry = KnowledgeProviderRegistry()
-memory_provider = SQLiteMemoryProvider(db_path="nile_key.db")
 
 
 class SecurityHeadersMiddleware:
@@ -189,6 +188,9 @@ async def lifespan(app: FastAPI):
     print("[STARTUP] Starting Digital Export Manager API...")
     init_db()
     print("[SUCCESS] Database initialized")
+
+    global memory_provider
+    memory_provider = create_memory_provider()
 
     _log_provider_readiness()
 

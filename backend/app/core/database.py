@@ -170,7 +170,14 @@ class DatabaseSession:
 
 
 def init_db():
-    """إنشاء الجداول وإدخال البيانات الأولية"""
+    """إنشاء الجداول وإدخال البيانات الأولية (SQLite فقط)."""
+    from app.core import db_adapter
+
+    if db_adapter.get_backend(settings.DATABASE_URL) != db_adapter.SQLITE:
+        # PostgreSQL schema is managed by the approved migration DDL; never
+        # run SQLite DDL or seed data against PostgreSQL at startup.
+        return
+
     with get_db_connection() as conn:
         cursor = conn.cursor()
         _create_tables(cursor)

@@ -13,7 +13,7 @@ from app.agent.schemas.mission import Mission
 from app.agent.schemas.api_request import MissionRequest
 from app.agent.schemas.api_response import MissionResponse
 from app.agent.tools.registry import tool_registry
-from app.agent.memory.sqlite_provider import SQLiteMemoryProvider
+from app.agent.memory.sqlite_provider import SQLiteMemoryProvider, create_memory_provider
 from app.agent.memory.cross_system import recall_cross_session, recall_cross_system
 from app.agent.knowledge.registry import KnowledgeProviderRegistry
 from app.agent.decision_engine.engine import ReasoningEngine
@@ -55,8 +55,14 @@ def get_session_manager() -> SessionManager:
     return SessionManager(get_db)
 
 
+_memory_provider = None
+
+
 def get_memory_provider() -> SQLiteMemoryProvider:
-    return SQLiteMemoryProvider(db_path="nile_key.db")
+    global _memory_provider
+    if _memory_provider is None:
+        _memory_provider = create_memory_provider()
+    return _memory_provider
 
 
 def get_workflow_orchestrator() -> WorkflowOrchestrator:

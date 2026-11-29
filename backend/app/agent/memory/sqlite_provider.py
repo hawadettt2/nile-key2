@@ -7,6 +7,9 @@ from datetime import datetime
 from typing import Any, Dict, List, Optional
 
 from .interface import MemoryProvider
+from app.core import db_adapter
+from app.core.config import settings
+from app.core.database import get_db_connection
 
 logger = logging.getLogger(__name__)
 
@@ -86,12 +89,14 @@ def _ensure_memory_schema(conn: sqlite3.Connection) -> None:
 
 class SQLiteMemoryProvider(MemoryProvider):
     def __init__(self, db_path: str = "nile_key.db", audit_recorder=None):
+        # db_path is kept for backward compatibility only; the connection is
+        # selected from DATABASE_URL via the approved adapter.
         self._db_path = db_path
         self._audit_recorder = audit_recorder
         try:
-            conn = sqlite3.connect(db_path)
-            _ensure_memory_schema(conn)
-            conn.close()
+            if db_adapter.get_backend(settings.DATABASE_URL) == db_adapter.SQLITE:
+                with get_db_connection() as conn:
+                    _ensure_memory_schema(conn)
         except Exception as exc:
             logger.error("Failed to initialize agent_memory schema: %s", exc)
 
@@ -125,53 +130,51 @@ class SQLiteMemoryProvider(MemoryProvider):
     ) -> List[Dict[str, Any]]:
         try:
             def _query():
-                conn = sqlite3.connect(self._db_path)
-                conn.row_factory = sqlite3.Row
-                cursor = conn.cursor()
-                if cross_session:
-                    cursor.execute(
-                        """
-                        SELECT id, user_id, session_id, key, value, memory_type, importance,
-                               created_at, updated_at
-                        FROM agent_memory
-                        WHERE user_id = ?
-                          AND (
-                                key LIKE ?
-                                OR value LIKE ?
-                              )
-                          AND (expires_at IS NULL OR expires_at > ?)
-                        """,
-                        (
-                            user_id,
-                            f"%{query}%",
-                            f"%{query}%",
-                            datetime.utcnow().isoformat(),
-                        ),
-                    )
-                else:
-                    cursor.execute(
-                        """
-                        SELECT id, user_id, session_id, key, value, memory_type, importance,
-                               created_at, updated_at
-                        FROM agent_memory
-                        WHERE user_id = ?
-                          AND session_id = ?
-                          AND (
-                                key LIKE ?
-                                OR value LIKE ?
-                              )
-                          AND (expires_at IS NULL OR expires_at > ?)
-                        """,
-                        (
-                            user_id,
-                            session_id,
-                            f"%{query}%",
-                            f"%{query}%",
-                            datetime.utcnow().isoformat(),
-                        ),
-                    )
-                rows = cursor.fetchall()
-                conn.close()
+                with get_db_connection() as conn:
+                    cursor = conn.cursor()
+                    if cross_session:
+                        cursor.execute(
+                            """
+                            SELECT id, user_id, session_id, key, value, memory_type, importance,
+                                   created_at, updated_at
+                            FROM agent_memory
+                            WHERE user_id = ?
+                              AND (
+                                    key LIKE ?
+                                    OR value LIKE ?
+                                  )
+                              AND (expires_at IS NULL OR expires_at > ?)
+                            """,
+                            (
+                                user_id,
+                                f"%{query}%",
+                                f"%{query}%",
+                                datetime.utcnow().isoformat(),
+                            ),
+                        )
+                    else:
+                        cursor.execute(
+                            """
+                            SELECT id, user_id, session_id, key, value, memory_type, importance,
+                                   created_at, updated_at
+                            FROM agent_memory
+                            WHERE user_id = ?
+                              AND session_id = ?
+                              AND (
+                                    key LIKE ?
+                                    OR value LIKE ?
+                                  )
+                              AND (expires_at IS NULL OR expires_at > ?)
+                            """,
+                            (
+                                user_id,
+                                session_id,
+                                f"%{query}%",
+                                f"%{query}%",
+                                datetime.utcnow().isoformat(),
+                            ),
+                        )
+                    rows = cursor.fetchall()
 
                 memory_type_weights = {
                     "standing_order": 1.5,
@@ -240,31 +243,30 @@ class SQLiteMemoryProvider(MemoryProvider):
             value_text = json.dumps(value, default=str)
 
             def _insert():
-                conn = sqlite3.connect(self._db_path)
-                cursor = conn.cursor()
-                cursor.execute(
-                    """
-                    INSERT INTO agent_memory (
-                        id, user_id, session_id, key, value, memory_type, importance,
-                        expires_at, created_at, updated_at
+                with get_db_connection() as conn:
+                    cursor = conn.cursor()
+                    cursor.execute(
+                        """
+                        INSERT INTO agent_memory (
+                            id, user_id, session_id, key, value, memory_type, importance,
+                            expires_at, created_at, updated_at
+                        )
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        (
+                            memory_id,
+                            user_id,
+                            session_id,
+                            key,
+                            value_text,
+                            memory_type,
+                            importance,
+                            expires_at.isoformat() if expires_at else None,
+                            now,
+                            now,
+                        ),
                     )
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    """,
-                    (
-                        memory_id,
-                        user_id,
-                        session_id,
-                        key,
-                        value_text,
-                        memory_type,
-                        importance,
-                        expires_at.isoformat() if expires_at else None,
-                        now,
-                        now,
-                    ),
-                )
-                conn.commit()
-                conn.close()
+                    conn.commit()
 
             await self._run(_insert)
             self._record_audit("memory_store", session_id, memory_type=memory_type, memory_key=key, component="sqlite_provider", system="memory")
@@ -276,16 +278,15 @@ class SQLiteMemoryProvider(MemoryProvider):
     async def forget(self, user_id: int, session_id: str, key: str) -> bool:
         try:
             def _delete():
-                conn = sqlite3.connect(self._db_path)
-                cursor = conn.cursor()
-                cursor.execute(
-                    "DELETE FROM agent_memory WHERE user_id = ? AND session_id = ? AND key = ?",
-                    (user_id, session_id, key),
-                )
-                deleted = cursor.rowcount > 0
-                conn.commit()
-                conn.close()
-                return deleted
+                with get_db_connection() as conn:
+                    cursor = conn.cursor()
+                    cursor.execute(
+                        "DELETE FROM agent_memory WHERE user_id = ? AND session_id = ? AND key = ?",
+                        (user_id, session_id, key),
+                    )
+                    deleted = cursor.rowcount > 0
+                    conn.commit()
+                    return deleted
 
             result = await self._run(_delete)
             self._record_audit("memory_forget", session_id, memory_key=key, component="sqlite_provider", system="memory")
@@ -297,35 +298,33 @@ class SQLiteMemoryProvider(MemoryProvider):
     async def summarize(self, user_id: int, session_id: str) -> Dict[str, Any]:
         try:
             def _summarize():
-                conn = sqlite3.connect(self._db_path)
-                conn.row_factory = sqlite3.Row
-                cursor = conn.cursor()
-                cursor.execute(
-                    """
-                    SELECT memory_type, COUNT(*) as count, AVG(importance) as avg_importance
-                    FROM agent_memory
-                    WHERE user_id = ?
-                      AND session_id = ?
-                      AND (expires_at IS NULL OR expires_at > ?)
-                    GROUP BY memory_type
-                    """,
-                    (user_id, session_id, datetime.utcnow().isoformat()),
-                )
-                rows = cursor.fetchall()
-                cursor.execute(
-                    """
-                    SELECT key, memory_type, importance
-                    FROM agent_memory
-                    WHERE user_id = ?
-                      AND session_id = ?
-                      AND (expires_at IS NULL OR expires_at > ?)
-                    ORDER BY importance DESC
-                    LIMIT 20
-                    """,
-                    (user_id, session_id, datetime.utcnow().isoformat()),
-                )
-                top_rows = cursor.fetchall()
-                conn.close()
+                with get_db_connection() as conn:
+                    cursor = conn.cursor()
+                    cursor.execute(
+                        """
+                        SELECT memory_type, COUNT(*) as count, AVG(importance) as avg_importance
+                        FROM agent_memory
+                        WHERE user_id = ?
+                          AND session_id = ?
+                          AND (expires_at IS NULL OR expires_at > ?)
+                        GROUP BY memory_type
+                        """,
+                        (user_id, session_id, datetime.utcnow().isoformat()),
+                    )
+                    rows = cursor.fetchall()
+                    cursor.execute(
+                        """
+                        SELECT key, memory_type, importance
+                        FROM agent_memory
+                        WHERE user_id = ?
+                          AND session_id = ?
+                          AND (expires_at IS NULL OR expires_at > ?)
+                        ORDER BY importance DESC
+                        LIMIT 20
+                        """,
+                        (user_id, session_id, datetime.utcnow().isoformat()),
+                    )
+                    top_rows = cursor.fetchall()
 
                 type_stats = []
                 key_themes = []
@@ -361,36 +360,44 @@ class SQLiteMemoryProvider(MemoryProvider):
         """
         try:
             def _cleanup():
-                conn = sqlite3.connect(self._db_path)
-                cursor = conn.cursor()
+                with get_db_connection() as conn:
+                    cursor = conn.cursor()
 
-                now_str = datetime.utcnow().isoformat()
-                if user_id is not None:
-                    cursor.execute(
-                        """
-                        DELETE FROM agent_memory
-                        WHERE expires_at IS NOT NULL
-                          AND expires_at <= ?
-                          AND user_id = ?
-                        """,
-                        (now_str, user_id),
-                    )
-                else:
-                    cursor.execute(
-                        """
-                        DELETE FROM agent_memory
-                        WHERE expires_at IS NOT NULL
-                          AND expires_at <= ?
-                        """,
-                        (now_str,),
-                    )
+                    now_str = datetime.utcnow().isoformat()
+                    if user_id is not None:
+                        cursor.execute(
+                            """
+                            DELETE FROM agent_memory
+                            WHERE expires_at IS NOT NULL
+                              AND expires_at <= ?
+                              AND user_id = ?
+                            """,
+                            (now_str, user_id),
+                        )
+                    else:
+                        cursor.execute(
+                            """
+                            DELETE FROM agent_memory
+                            WHERE expires_at IS NOT NULL
+                              AND expires_at <= ?
+                            """,
+                            (now_str,),
+                        )
 
-                deleted_count = cursor.rowcount
-                conn.commit()
-                conn.close()
-                return deleted_count
+                    deleted_count = cursor.rowcount
+                    conn.commit()
+                    return deleted_count
 
             return await self._run(_cleanup)
         except Exception as exc:
             logger.error("Memory expired cleanup failed: %s", exc)
             return 0
+
+
+def create_memory_provider(audit_recorder=None) -> "SQLiteMemoryProvider":
+    """Create the memory provider bound to the configured DATABASE_URL.
+
+    The provider uses the approved adapter, so it works on SQLite locally and
+    on PostgreSQL in production without changing business logic.
+    """
+    return SQLiteMemoryProvider(audit_recorder=audit_recorder)
