@@ -151,6 +151,10 @@ class Settings(BaseSettings):
     KNOWLEDGE_ORCHESTRATION_MAX_RESULTS: int = 10
     KNOWLEDGE_ORCHESTRATION_CONFLICT_STRATEGY: str = "latest_official_wins"
 
+    # ========== Operational Flags ==========
+    SCHEDULERS_ENABLED: bool = True
+    AVATAR_WS_ENABLED: bool = True
+
     # ========== Knowledge Ingestion (WP-37) ==========
     REGULATIONS_FILE_PATH: str = "backend/data/regulations.json"
 

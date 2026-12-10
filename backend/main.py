@@ -569,34 +569,37 @@ async def lifespan(app: FastAPI):
     app.state.reasoning_engine = reasoning_engine
     
     # Initialize ETA background scheduler
-    try:
-        eta_scheduler = init_scheduler()
-        start_scheduler()
-        print("[SUCCESS] ETA scheduler started")
-    except Exception as exc:
-        print(f"[WARNING] ETA scheduler failed to start: {exc}")
+    if settings.SCHEDULERS_ENABLED:
+        try:
+            eta_scheduler = init_scheduler()
+            start_scheduler()
+            print("[SUCCESS] ETA scheduler started")
+        except Exception as exc:
+            print(f"[WARNING] ETA scheduler failed to start: {exc}")
 
     # Initialize Shipping background scheduler
-    try:
-        shipping_scheduler = init_shipping_scheduler()
-        start_shipping_scheduler()
-        print("[SUCCESS] Shipping scheduler started")
-    except Exception as exc:
-        print(f"[WARNING] Shipping scheduler failed to start: {exc}")
+    if settings.SCHEDULERS_ENABLED:
+        try:
+            shipping_scheduler = init_shipping_scheduler()
+            start_shipping_scheduler()
+            print("[SUCCESS] Shipping scheduler started")
+        except Exception as exc:
+            print(f"[WARNING] Shipping scheduler failed to start: {exc}")
     
     yield
     # ========== SHUTDOWN ==========
     print("[SHUTDOWN] Shutting down Digital Export Manager API...")
-    try:
-        shutdown_scheduler()
-        print("[SUCCESS] ETA scheduler stopped")
-    except Exception as exc:
-        print(f"[WARNING] ETA scheduler shutdown error: {exc}")
-    try:
-        shutdown_shipping_scheduler()
-        print("[SUCCESS] Shipping scheduler stopped")
-    except Exception as exc:
-        print(f"[WARNING] Shipping scheduler shutdown error: {exc}")
+    if settings.SCHEDULERS_ENABLED:
+        try:
+            shutdown_scheduler()
+            print("[SUCCESS] ETA scheduler stopped")
+        except Exception as exc:
+            print(f"[WARNING] ETA scheduler shutdown error: {exc}")
+        try:
+            shutdown_shipping_scheduler()
+            print("[SUCCESS] Shipping scheduler stopped")
+        except Exception as exc:
+            print(f"[WARNING] Shipping scheduler shutdown error: {exc}")
 
 
 # ط¥ظ†ط´ط§ط، طھط·ط¨ظٹظ‚ FastAPI
@@ -624,6 +627,7 @@ app.add_middleware(
         "http://127.0.0.1:5173",
         "http://127.0.0.1:4173",
         "https://nile-key.com",
+        "https://nile-key2.vercel.app",
     ],
     allow_credentials=True,
     allow_methods=["*"],
@@ -656,7 +660,8 @@ app.include_router(roles_router)
 app.include_router(research.router)
 app.include_router(export_readiness.router)
 app.include_router(architecture_explorer.router)
-app.include_router(avatar_ws.router)
+if settings.AVATAR_WS_ENABLED:
+    app.include_router(avatar_ws.router)
 app.include_router(potential_customers.router)
 app.include_router(contact_router)
 
