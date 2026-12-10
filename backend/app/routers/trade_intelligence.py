@@ -133,6 +133,5 @@ async def perform_analysis_endpoint(
         parameters=parameters,
         current_user=current_user,
     )
-    if isinstance(result, dict) and result.get("error_code"):
-        raise HTTPException(status_code=400, detail=result)
+    _raise_http_error(result)
     return result

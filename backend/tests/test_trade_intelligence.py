@@ -136,6 +136,12 @@ def test_analyze_buyer_not_found_returns_404(client):
 
 def test_detect_trends_authorized(client):
     token, _ = _register_and_login(client, role="owner")
+    create_resp = client.post("/api/v1/suppliers/", json={
+        "name": "Trend Supplier",
+        "facility_type": "company",
+        "country": "Egypt",
+    }, headers={"Authorization": f"Bearer {token}"})
+    supplier_id = create_resp.json()["id"]
     response = client.post("/api/v1/trade-intelligence/trends/detect", json={
         "entity_type": "supplier",
         "trend_parameters": {},
@@ -344,9 +350,11 @@ def test_all_endpoints_require_authentication(client):
 
 def test_analyze_supplier_response_structure(client):
     token, _ = _register_and_login(client, role="owner")
-    client.post("/api/v1/suppliers/", json={"name": "Test Supplier", "country": "Egypt"}, headers={"Authorization": f"Bearer {token}"})
+    create_resp = client.post("/api/v1/suppliers/", json={"name": "Test Supplier", "facility_type": "company", "country": "Egypt"}, headers={"Authorization": f"Bearer {token}"})
+    assert create_resp.status_code == 200 or create_resp.status_code == 201
+    supplier_id = create_resp.json()["id"]
     response = client.post("/api/v1/trade-intelligence/suppliers/analyze", json={
-        "supplier_id": 1,
+        "supplier_id": supplier_id,
         "analysis_type": "performance",
         "requested_by": "test",
     }, headers={"Authorization": f"Bearer {token}"})
