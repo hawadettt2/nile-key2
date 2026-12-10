@@ -71,7 +71,7 @@ def calculate_duties(request: DutyCalculationRequest) -> dict:
             raise ValueError("HS Code not found")
         hs = dict(row)
         duty_amount = request.value * (hs.get("duty_rate", 0) / 100)
-        tax_amount = (request.value + duty_amount) * (hs.get("tax_rate", 14.0) / 100)
+        tax_amount = (request.value + duty_amount) * (hs.get("vat_rate", 14.0) / 100)
         total = duty_amount + tax_amount
         return DutyCalculationResponse(
             hs_code=request.hs_code,
@@ -79,7 +79,7 @@ def calculate_duties(request: DutyCalculationRequest) -> dict:
             currency=request.currency,
             duty_rate=hs.get("duty_rate", 0),
             duty_amount=round(duty_amount, 2),
-            tax_rate=hs.get("tax_rate", 14.0),
+            tax_rate=hs.get("vat_rate", 14.0),
             tax_amount=round(tax_amount, 2),
             total_duties=round(total, 2),
         ).dict()
@@ -129,7 +129,7 @@ def create_declaration(data: CustomsDeclarationCreate, current_user: dict) -> di
                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (decl_num, data.shipment_id, data.hs_code_id, data.origin_country,
              data.destination_country, data.total_value, data.currency,
-             str(data.documents) if data.documents else "[]", "draft", now, current_user["id"])
+             json.dumps(data.documents) if data.documents else "[]", "draft", now, current_user["id"])
         )
         conn.commit()
         log_audit(

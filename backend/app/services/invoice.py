@@ -37,6 +37,8 @@ def list_invoices(
         query, params = build_list_query(
             "invoices",
             filters={"status": status, "customer_id": customer_id},
+            limit=limit,
+            offset=skip,
         )
         cursor = conn.cursor()
         cursor.execute(query, params)
@@ -83,9 +85,23 @@ def create_invoice(data: InvoiceCreate, current_user: dict) -> dict:
 def update_invoice(invoice_id: int, data: InvoiceUpdate, current_user: dict) -> dict:
     with connection() as conn:
         cursor = conn.cursor()
-        cursor.execute("SELECT id FROM invoices WHERE id = ?", (invoice_id,))
-        if not cursor.fetchone():
+        cursor.execute("SELECT * FROM invoices WHERE id = ?", (invoice_id,))
+        row = cursor.fetchone()
+        if not row:
             raise ValueError("Invoice not found")
+        try:
+            current = dict(row)
+        except (TypeError, ValueError):
+            current = {}
+        payload = data.model_dump(exclude_unset=True)
+        extra_fields = {}
+        if "subtotal" in payload or "tax_rate" in payload:
+            subtotal = payload.get("subtotal", current.get("subtotal"))
+            tax_rate = payload.get("tax_rate", current.get("tax_rate"))
+            subtotal = 0.0 if subtotal is None else float(subtotal)
+            tax_rate = 14.0 if tax_rate is None else float(tax_rate)
+            tax = subtotal * (tax_rate / 100)
+            extra_fields = {"tax_amount": tax, "total": subtotal + tax}
         if not execute_update(
             conn=conn,
             table_name="invoices",
@@ -94,6 +110,7 @@ def update_invoice(invoice_id: int, data: InvoiceUpdate, current_user: dict) -> 
             coerce_fields={
                 "items": lambda v: json.dumps([i.model_dump() for i in v]) if isinstance(v, list) else v,
             },
+            extra_fields=extra_fields,
         ):
             return {"message": "No changes"}
         log_audit(

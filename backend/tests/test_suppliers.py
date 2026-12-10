@@ -117,3 +117,44 @@ def test_delete_supplier_with_owner_role(client):
     response = client.delete(f"/api/v1/suppliers/{supplier_id}", headers={"Authorization": f"Bearer {token}"})
     assert response.status_code == 200
     assert "Supplier deactivated successfully" in response.json().get("message", "")
+
+
+def test_accreditation_api_lifecycle(client):
+    _, token = _register_and_login(client, role="owner")
+    headers = {"Authorization": f"Bearer {token}"}
+    create_sup = client.post("/api/v1/suppliers/", json={
+        "name": "API Acc Co",
+        "facility_type": "company",
+        "country": "Egypt",
+    }, headers=headers)
+    assert create_sup.status_code == 200
+    supplier_id = create_sup.json()["id"]
+
+    create_acc = client.post(
+        f"/api/v1/suppliers/{supplier_id}/accreditations",
+        json={"source_type": "document", "source_reference": "REF-API", "season": "2025", "crops": ["Citrus"]},
+        headers=headers,
+    )
+    assert create_acc.status_code == 200
+    accreditation_id = create_acc.json()["id"]
+
+    listing = client.get(f"/api/v1/suppliers/{supplier_id}/accreditations", headers=headers)
+    assert listing.status_code == 200
+    assert any(x["id"] == accreditation_id for x in listing.json())
+
+    verify = client.post(f"/api/v1/suppliers/accreditations/{accreditation_id}/verify", headers=headers)
+    assert verify.status_code == 200
+
+    update = client.put(
+        f"/api/v1/suppliers/accreditations/{accreditation_id}",
+        json={"crops": ["Wheat"]},
+        headers=headers,
+    )
+    assert update.status_code == 200
+
+    delete = client.delete(f"/api/v1/suppliers/accreditations/{accreditation_id}", headers=headers)
+    assert delete.status_code == 200
+
+    listing2 = client.get(f"/api/v1/suppliers/{supplier_id}/accreditations", headers=headers)
+    assert listing2.status_code == 200
+    assert all(x["id"] != accreditation_id for x in listing2.json())

@@ -17,7 +17,28 @@ def _unique_credentials(role="staff"):
 
 def _register_and_login(client, role="staff"):
     credentials = _unique_credentials(role)
-    client.post("/api/v1/auth/register", json=credentials)
+    # role غير مسموح به في UserCreate (extra = 'forbid'); يُسجل المستخدم بدون role،
+    # ثم يُعيّن الدور عبر نقطة الموافقة بعد التسجيل.
+    register_payload = {k: v for k, v in credentials.items() if k != "role"}
+    client.post("/api/v1/auth/register", json=register_payload)
+    # Approve the registered user before login (reusing conftest.py approval mechanism)
+    owner_resp = client.post("/api/v1/auth/login", json={
+        "username": "owner",
+        "password": "TestOwnerPass123!"
+    })
+    if owner_resp.status_code == 200:
+        from app.core.database import get_db
+        conn = get_db()
+        row = conn.execute("SELECT id FROM users WHERE email = ?", (credentials["email"],)).fetchone()
+        conn.close()
+        user_id = row[0] if row else None
+        if user_id:
+            owner_token = owner_resp.json()["access_token"]
+            client.post(
+                f"/api/v1/users/{user_id}/approve?role={role}",
+                json={},
+                headers={"Authorization": f"Bearer {owner_token}"},
+            )
     login_resp = client.post("/api/v1/auth/login", json={
         "username": credentials["username"],
         "password": credentials["password"]
@@ -360,3 +381,40 @@ def test_generate_report_response_structure(client):
     assert "content" in data
     assert "generated_at" in data
     assert "metadata" in data
+
+
+def test_generate_report_csv_pdf_valid(client):
+    import csv as _csv
+    import io
+    import uuid
+
+    from app.core.database import get_db
+
+    uname = f"u_{uuid.uuid4().hex[:10]}"
+    email = f"{uname}@example.com"
+    pw = "TestUserPass123!"
+    client.post("/api/v1/auth/register", json={"email": email, "username": uname, "password": pw, "full_name": "T"})
+    owner = client.post("/api/v1/auth/login", json={"username": "owner", "password": "TestOwnerPass123!"})
+    owner_token = owner.json()["access_token"]
+    conn = get_db()
+    row = conn.execute("SELECT id FROM users WHERE username = ?", (uname,)).fetchone()
+    conn.close()
+    client.post(f"/api/v1/users/{row[0]}/approve?role=owner", headers={"Authorization": f"Bearer {owner_token}"})
+    token = client.post("/api/v1/auth/login", json={"username": uname, "password": pw}).json()["access_token"]
+
+    response = client.post(
+        "/api/v1/trade-intelligence/reports/generate",
+        json={"analysis_ids": ["test-analysis-1"], "report_type": "summary", "requested_by": "test"},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert response.status_code == 200
+    content = response.json()["content"]
+
+    csv_text = content["csv"]
+    assert csv_text.strip() != ""
+    rows = list(_csv.reader(io.StringIO(csv_text)))
+    assert rows and rows[0] == ["section", "detail"]
+    assert any(r and r[0] == "Executive Summary" for r in rows)
+
+    pdf_text = content["pdf"]
+    assert pdf_text.startswith("%PDF-")

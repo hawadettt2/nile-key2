@@ -189,3 +189,17 @@ class TestCredentialStore:
         store.register("my_key", cred1)
         store.register("my_key", cred2)
         assert store.get("my_key") is cred2
+
+
+def test_acceptance_new_store_lifecycle():
+    # Acceptance: new store empty (no auto secrets); only explicit register adds.
+    store = CredentialStore()
+    assert store.list_all() == []
+    assert store.list_sources() == {}
+
+    cred = ApiKeyCredential(key="abc123", source="env")
+    store.register("k", cred)
+
+    assert store.list_all() == ["k"]
+    assert store.list_sources() == {"k": "env"}
+    assert store.get("k") is cred

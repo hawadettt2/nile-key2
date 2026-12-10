@@ -71,17 +71,16 @@ def list_suppliers(
             filters["verification_status"] = verification_status
         if province:
             filters["province"] = province
-        # crop filter: suppliers with an accreditation containing this crop
-        crop_clause = ""
-        crop_params = []
+        # crop/season filters: suppliers with a matching accreditation.
+        # Build one combined clause so its '?' order matches extra_params.
+        extra_clause = ""
+        extra_params = []
         if crop:
-            crop_clause = " AND id IN (SELECT supplier_id FROM supplier_accreditations WHERE id IN (SELECT accreditation_id FROM supplier_accreditation_crops WHERE crop_name LIKE ?))"
-            crop_params = [f"%{crop}%"]
-        season_clause = ""
-        season_params = []
+            extra_clause += " AND id IN (SELECT supplier_id FROM supplier_accreditations WHERE id IN (SELECT accreditation_id FROM supplier_accreditation_crops WHERE crop_name LIKE ?))"
+            extra_params.append(f"%{crop}%")
         if season:
-            season_clause = " AND id IN (SELECT supplier_id FROM supplier_accreditations WHERE season LIKE ?)"
-            season_params = [f"%{season}%"]
+            extra_clause += " AND id IN (SELECT supplier_id FROM supplier_accreditations WHERE season LIKE ?)"
+            extra_params.append(f"%{season}%")
         query, params = build_list_query(
             "suppliers",
             filters=filters,
@@ -90,14 +89,13 @@ def list_suppliers(
             limit=limit,
             offset=skip,
         )
-        if crop_clause:
-            query = query.replace("WHERE 1=1", "WHERE 1=1" + crop_clause, 1)
-        if season_clause:
-            query = query.replace("WHERE 1=1", "WHERE 1=1" + season_clause, 1)
-        # Insert crop/season params before the trailing LIMIT/OFFSET params
-        tail = params[-2:] if len(params) >= 2 else []
-        head = params[:-2] if len(params) >= 2 else params
-        params = head + crop_params + season_params + tail
+        if extra_clause:
+            # Insert right after "WHERE 1=1" so these placeholders come first,
+            # ahead of the search/filter placeholders from build_list_query.
+            query = query.replace("WHERE 1=1", "WHERE 1=1" + extra_clause, 1)
+            tail = params[-2:] if len(params) >= 2 else []
+            head = params[:-2] if len(params) >= 2 else params
+            params = extra_params + head + tail
         session = DatabaseSession(conn)
         rows = session.fetch_all(query, tuple(params))
         return [_supplier_row_to_response(dict(r)) for r in rows]

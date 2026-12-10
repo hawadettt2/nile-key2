@@ -207,3 +207,82 @@ def test_router_requires_auth():
     client = TestClient(app)
     response = client.post("/api/v1/export-readiness/analyze", json={})
     assert response.status_code in (401, 403, 422)
+
+
+# ========== Acceptance criteria coverage (T-011) ==========
+
+def _service_with(orchestrator_results=None, llm=None, lpi_results=None,
+                  orchestrate_side_effect=None, query_side_effect=None):
+    service = ExportReadinessService(llm_registry_instance=llm or LLMProviderRegistry())
+    orch = AsyncMock(spec=KnowledgeOrchestrator)
+    if orchestrate_side_effect is not None:
+        orch.orchestrate.side_effect = orchestrate_side_effect
+    else:
+        orch.orchestrate.return_value = _make_result(orchestrator_results or [])
+    service._orchestrator = orch
+
+    reg = MagicMock()
+    if query_side_effect is not None:
+        reg.query.side_effect = query_side_effect
+    else:
+        reg.query.return_value = _make_result(lpi_results or [])
+    service._registry = reg
+    return service
+
+
+def _request():
+    return ExportReadinessRequest(product_id=1, hs_code="080510", product_name="Oranges", target_market="DE")
+
+
+@pytest.mark.asyncio
+async def test_report_contains_four_sections():
+    llm = LLMProviderRegistry()
+    llm.register(_FakeLLM("rec"))
+    service = _service_with(
+        orchestrator_results=[{"content": "x", "confidence": 0.9, "source_id": "moaah"}],
+        llm=llm,
+        lpi_results=[{"content": "lpi", "confidence": 0.8, "source_id": "worldbank-lpi"}],
+    )
+    report = await service.analyze(request=_request(), user_id=1)
+    titles = [s.title for s in report.sections]
+    assert titles == [
+        "Regulatory Requirements",
+        "Market Access Conditions",
+        "Logistics Profile",
+        "Historical Trade Context",
+    ]
+
+
+@pytest.mark.asyncio
+async def test_checklist_and_recommendation_present():
+    llm = LLMProviderRegistry()
+    llm.register(_FakeLLM("Final recommendation"))
+    service = _service_with(
+        orchestrator_results=[{"content": "x", "confidence": 0.9, "source_id": "moaah"}],
+        llm=llm,
+        lpi_results=[{"content": "lpi", "confidence": 0.8, "source_id": "worldbank-lpi"}],
+    )
+    report = await service.analyze(request=_request(), user_id=1)
+    assert report.recommendation == "Final recommendation"
+    assert len(report.action_checklist) >= 6
+    assert any("documentation" in c.lower() for c in report.action_checklist)
+
+
+@pytest.mark.asyncio
+async def test_data_quality_note_when_all_unavailable():
+    service = _service_with(orchestrator_results=[], lpi_results=[])
+    report = await service.analyze(request=_request(), user_id=1)
+    assert all(s.availability == "not_available" for s in report.sections)
+    assert all(s.data is None for s in report.sections)
+    assert "Unavailable" in report.data_quality_note
+    assert report.recommendation is None
+
+
+@pytest.mark.asyncio
+async def test_source_failure_does_not_fabricate_data():
+    service = _service_with(orchestrate_side_effect=Exception("provider down"),
+                            query_side_effect=Exception("lpi down"))
+    report = await service.analyze(request=_request(), user_id=1)
+    assert all(s.availability == "not_available" for s in report.sections)
+    assert all(s.data is None for s in report.sections)
+    assert "Unavailable" in report.data_quality_note

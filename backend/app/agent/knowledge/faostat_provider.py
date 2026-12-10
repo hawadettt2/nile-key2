@@ -207,6 +207,8 @@ class FaostatExternalSourceAdapter(KnowledgeProvider):
             "retrieval_status": "success",
             "flag": flag,
             "flag_description": flag_description,
+            "value": value if (value is not None and value != "") else None,
+            "data_quality_status": ("unavailable" if (value is None or value == "") else ("flagged" if flag else "available")),
             "domain": domain,
             "domain_code": domain_code,
             "note": note,
@@ -235,7 +237,7 @@ class FaostatExternalSourceAdapter(KnowledgeProvider):
                 parts.append(f"({year} {months})")
             else:
                 parts.append(f"({year})")
-        if value:
+        if value is not None and value != "":
             parts.append(f": {value}")
         if unit:
             parts.append(f" {unit}")
@@ -267,7 +269,7 @@ class FaostatExternalSourceAdapter(KnowledgeProvider):
             else:
                 confidence = 0.75
 
-        if not value or value == "" or value == "0":
+        if value is None or value == "":
             confidence = min(confidence, 0.70)
 
         return confidence
